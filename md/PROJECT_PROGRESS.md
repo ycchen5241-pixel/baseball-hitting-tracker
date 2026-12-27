@@ -13,7 +13,7 @@
 | `PROJECT_PROGRESS_0705.md` | 一、二 |
 | `待決問題.md` | 三、四 |
 | `BAT_CLOUD_MERGE_NOTES.md` | 五 |
-| `prd.md`、`PROJECT_SPEC.md` | 六（規格與編碼規範在 README） |
+| `prd.md`、`PROJECT_SPEC.md` | 六（規格在 README，編碼規範在 CLAUDE.md） |
 | `CONTEXT.md` | 七 |
 | `claude_reviewer.md` | 八 |
 | `PHYSICS_VALIDATION_PRINCIPLES.md` | 附錄（B1–B5、T1–T4、C1–C5 編號不變） |

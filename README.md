@@ -95,8 +95,3 @@ py -3.12 diagnostics/bat_trail_cloud.py <影片路徑>   # 球棒軌跡診斷
 ```
 
 > ⚠️ 目前固定假設影片為 240fps，其他幀率的初速數值不可用。
-
-## 編碼規範
-
-KISS · YAGNI · DRY · SOLID；Google Python 風格；pylint（設定見 `.pylintrc`）。
-**嚴禁**：魔術數字、硬編碼、靜默忽略例外、`from x import *`、被註解的死碼、旗標參數。所有配置集中於 `config/constants.py`。
