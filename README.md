@@ -1,143 +1,102 @@
-# Baseball Hitting Tracker
+# Baseball Hitting Tracker（Flow — Your personal baseball trainer）
 
-側面攝影機慢動作影片 → YOLO 偵測球／球棒／本壘板 → 點雲式軌跡追蹤 → 計算擊球初速
-（Exit Velocity）與仰角（Launch Angle）→ 疊圖輸出標注影片。目前是 Python 原型階段，
-用來驗證核心 CV／物理運算邏輯是否可行，之後會轉 ONNX → TFLite / CoreML 搬進手機
-App（詳見 `md/PROJECT_SPEC.md`）。
+本文件記錄**專案目標與架構**。進度、待決問題、決策紀錄與物理驗證原則見 [`md/PROJECT_PROGRESS.md`](md/PROJECT_PROGRESS.md)。
 
-## 這個專案在做什麼
+## 專案目標
 
-- **輸入**：側面拍攝、畫面含本壘板、建議 240fps 慢動作影片。
-- **輸出**：標注後的影片（偵測框、追蹤軌跡、接觸幀標記、EV/LA 數據面板）+ console
-  印出的逐步分析過程。
-- **定位**：手機端棒球擊球分析 App「Flow」的核心運算邏輯原型（iOS + Android /
-  React Native），不是最終產品本身。
+用側面架設的手機拍攝打擊慢動作影片，自動算出並視覺化：
 
-## 核心概念（給第一次看這個專案的人）
+| 指標 | 說明 |
+|---|---|
+| Exit Velocity（擊球初速） | 球離棒瞬間的速度（km/h） |
+| Launch Angle（仰角） | 球離棒瞬間的飛行角度（deg） |
+| 軌跡疊圖 | 球軌跡（紅→紫漸層）與揮棒軌跡（白→黃漸層） |
 
-- **YOLOv8s 五類偵測**：`Ball` / `Bat` / `Bat-top`（棒頭）/ `Bat-buttom`（棒尾，
-  訓練標註本身的 typo，刻意不修正以保持對應）/ `Home-plate`。
-- **點雲式追蹤（CloudBallTracker / BatCloudTracker）**：不是逐幀線上追蹤，而是
-  離線批次分析——先收集全片所有偵測點，用 XY 密度聚類找出「靜止背景球」「持棒
-  待擊」等靜止群聚並移除，再對剩餘稀疏點做 Sequential RANSAC 穩健擬合，分辨出
-  來球段／飛行段／反彈段。
-- **Contact Frame（擊球幀）**：球棒擊中球的那一個 frame_index。`CloudBallTracker`
-  內建三訊號判定，失敗時退回距離最小值／方向改變的備援法。
-- **Velocity Window（速度視窗）**：Contact Frame 之後的乾淨球位置子集，是 Launch
-  Angle 與 Exit Velocity 共用的輸入資料。
-- **Exit Velocity**：側拍單軸法——用本壘板 bbox 的已知實際寬度定標，把球的
-  image-x 像素速度換算成真實速度，再除以 cos(仰角) 還原成總速度。
-- **Launch Angle**：像素 Y/X 位移比例（割線法）+ 攝影機仰角造成的視差補正。
-- 更完整、更精確的術語定義見 `md/CONTEXT.md`。
+最終產品是手機 App（Android 優先，iOS 之後）。目前本 repo 是 **Python 原型**，用來驗證偵測與物理計算。規劃中的做法是現有 Python 管線跑在伺服器上，App 只負責錄影、上傳、顯示結果（尚未實作）。
+
+- 拍攝條件：固定側拍、畫面含本壘板、**240fps**。
+- MVP 範圍：T 座打擊；投球情境需完成實測驗證後再納入。
+- 精度目標：初速誤差 5–10%，不超過 10%（尚未完成驗證）。
+- 授權：現行 YOLO 模型受 AGPL-3.0 拘束；商用前規劃改用 Apache 2.0 的 NanoDet-Plus 重訓。
+
+## 架構
+
+### 處理流程（`main.py`）
+
+```
+影片
+ ├─ 1. YOLO 逐幀偵測（球、球棒、棒頭、棒尾、本壘板）
+ ├─ 2. 資料彙整：全部球偵測／棒頭／球棒／本壘板 bbox
+ ├─ 3. BatCloudTracker：靜止叢集移除 → 雜訊過濾 → 揮棒視窗
+ ├─ 4. CloudBallTracker：靜止叢集移除 → 情境判斷（T座／投球／側拋）
+ │      → TrajectoryFitter（Sequential RANSAC）→ Contact Frame
+ ├─ 5. compute_ball_physics()：Velocity Window → LA → EV
+ ├─ 6. 軌跡合理性驗證（只影響繪圖與除錯面板）
+ └─ 7. 輸出 <影片檔名>_tracked.mp4
+```
+
+球與球棒都採**離線點雲式分析**：先收集全片偵測，再用密度聚類移除靜止背景、用穩健擬合重建軌跡。原因是 240fps 下飛行球偵測稀疏，逐幀線上追蹤訊號不足。
+
+### 物理計算
+
+- **Contact Frame**：優先用 `CloudBallTracker` 內建判定（軌跡轉折點或 T 座球位置），失敗才用 `physics/contact.py` 備援。球棒只作信心度佐證。
+- **Exit Velocity**：接觸後軌跡的 vx、vy 各做 Theil-Sen 斜率，以本壘板 bbox 寬度（43.14 cm）定標後合成 `√(vx²+vy²)`。
+- **Launch Angle**：像素 Y/X 位移比例（割線法）。
+
+### 目錄
+
+```
+├── main.py                     # 整合入口
+├── config/constants.py         # 全部數值常數
+├── detector/
+│   ├── yolo_tracker.py         # YOLO 推論與偵測資料結構
+│   ├── ball_tracker_cloud.py   # CloudBallTracker（球，主線）
+│   ├── trajectory_fitter.py    # Sequential RANSAC 軌跡擬合
+│   ├── bat_tracker_cloud.py    # BatCloudTracker（球棒，主線）
+│   ├── barrel_tracker.py       # 棒頭位置，Contact Frame 備援用
+│   ├── centroid.py             # 位置資料結構
+│   ├── clustering.py           # XY 密度聚類
+│   └── pose_tracker.py         # MediaPipe 姿勢追蹤（實驗性，未接入）
+├── physics/
+│   ├── pipeline.py             # 物理計算唯一入口
+│   ├── contact.py              # 擊球幀備援判定
+│   ├── velocity.py             # Exit Velocity
+│   ├── angle.py                # Launch Angle
+│   ├── trajectory.py           # 球棒偵測前處理、圓弧擬合
+│   └── trajectory_validator.py # 軌跡合理性驗證
+├── visualizer/overlay.py       # 軌跡與數據面板繪製
+├── tools/                      # 輔助工具：homography、raw YOLO 視覺化、Claude 審查
+├── diagnostics/                # 需真實影片的手動診斷腳本
+├── tests/unit/                 # pytest 單元測試
+├── md/PROJECT_PROGRESS.md      # 專案進度
+├── Training/                   # 模型權重（不進版控）
+├── Test_vod/                   # 測試影片（不進版控）
+├── extract_training_frames.py  # 擷取訓練影格
+└── test_detection_frames.py    # 偵測視覺化小工具（路徑寫死）
+```
 
 ## 快速開始
 
-### 安裝
-
-需要 Python 3.12（指令以 `py -3.12` 呼叫）。
+需要 Python 3.12。
 
 ```bash
 pip install opencv-python numpy ultralytics
-# 以下為選用，只有特定輔助腳本會用到：
-pip install mediapipe          # detector/pose_tracker.py、diagnostics/pose_check.py（實驗性姿勢追蹤，未接入 main.py）
-pip install anthropic python-dotenv  # tools/claude_reviewer.py（YOLO 誤偵測二次審查工具）
-pip install pytest             # 跑 tests/unit/ 下的自動化測試
-```
+pip install pytest                    # 單元測試
+pip install matplotlib                # 選用：診斷腳本的點雲圖
+pip install mediapipe                 # 選用：姿勢追蹤
+pip install anthropic python-dotenv   # 選用：tools/claude_reviewer.py
 
-### 執行主流程
-
-```bash
 py -3.12 main.py <影片路徑>
-# 範例：
-py -3.12 main.py "Test_vod/0703 Indi/3291/IMG_3291.MOV"
+py -3.12 -m pytest
+
+py -3.12 diagnostics/side_view_ev.py <影片路徑>      # 側拍 EV/LA 診斷
+py -3.12 diagnostics/cloud_tracker.py <影片路徑>     # 球軌跡點雲診斷
+py -3.12 diagnostics/bat_trail_cloud.py <影片路徑>   # 球棒軌跡診斷
 ```
 
-輸出：同目錄下 `<影片檔名>_tracked.mp4`，以及 console 印出的偵測數量／Contact
-Frame／Launch Angle／Exit Velocity 等逐步分析結果。
+> ⚠️ 目前固定假設影片為 240fps，其他幀率的初速數值不可用。
 
-### 跑自動化測試
+## 編碼規範
 
-```bash
-pytest
-```
-
-`pytest.ini` 已設定只收集 `tests/unit/` 下的真測試，不會誤觸 `diagnostics/`
-裡需要真實影片＋YOLO 模型的手動視覺化診斷腳本。
-
-## 專案架構
-
-```
-baseball-hitting-tracker/
-├── main.py                    # 整合入口：讀影片 → YOLO推論 → 球/棒追蹤 → 物理計算 → 疊圖輸出
-├── config/
-│   └── constants.py            # 全部數值常數集中管理（嚴禁魔術數字散落各模組）
-├── detector/                   # 偵測與追蹤
-│   ├── yolo_tracker.py         # YOLO 推論 + class-aware NMS 封裝；Detection/FrameDetections 資料結構
-│   ├── ball_tracker_cloud.py   # CloudBallTracker：球的點雲式追蹤主邏輯（主線）
-│   ├── bat_tracker_cloud.py    # BatCloudTracker：球棒的點雲式追蹤（揮棒軌跡/視窗判定）
-│   ├── trajectory_fitter.py    # Sequential RANSAC 軌跡擬合（取代舊版 Stage5/6）
-│   ├── centroid.py             # BallPosition 資料結構、bbox→座標轉換
-│   ├── clustering.py           # XY 密度聚類共用工具
-│   ├── barrel_tracker.py       # 棒頭（barrel）位置追蹤，Contact Frame 備援判定用
-│   └── pose_tracker.py         # MediaPipe 姿勢估計封裝（實驗性，未接入 main.py）
-├── physics/                     # 純物理/數值計算，唯一真實來源
-│   ├── pipeline.py              # compute_ball_physics()：Contact Frame→Velocity Window→LA→EV 整合入口
-│   ├── contact.py                # 擊球幀備援判定（距離最小值/T座/方向改變三路徑）
-│   ├── velocity.py               # Exit Velocity 計算（側拍單軸法 + Theil-Sen 斜率）
-│   ├── angle.py                   # Launch Angle 計算 + 攝影機仰角視差補正
-│   ├── trajectory.py              # 球棒軌跡用輔助函式（P25過濾/補洞/RANSAC圓擬合等）
-│   └── trajectory_validator.py    # 軌跡合理性事後驗證（維護/除錯用，不影響使用者可見數據）
-├── visualizer/
-│   └── overlay.py                # 疊圖繪製：軌跡線漸層、數據面板
-├── tools/                        # 獨立輔助工具（不是 main.py pipeline 的一部分）
-│   ├── homography.py              # 本壘板角點提取 + Homography 計算函式庫
-│   ├── check_homography.py        # 全片掃描找最佳信心幀，檢驗 homography 重投影誤差
-│   ├── homography_diag.py         # 單一硬編碼影片/幀的 homography 診斷
-│   └── claude_reviewer.py         # 用 Claude Vision API 二次審查 YOLO 誤偵測，產出 Roboflow 訓練格式
-├── diagnostics/                  # 人工視覺化診斷腳本（argparse CLI，非 pytest 測試）
-│   ├── bat_trail_cloud.py         # 球棒追蹤可視化 + 點雲 PNG 輸出
-│   ├── cloud_tracker.py           # CloudBallTracker 可視化
-│   ├── side_view_ev.py            # 側拍 EV/LA 計算診斷（main.py 物理邏輯的獨立驗證基準）
-│   ├── homography_check.py        # 本壘板角點提取的另一套獨立演算法，未整合進 main.py
-│   └── pose_check.py              # pose_tracker.py 可視化
-├── tests/unit/                   # 真正的 pytest 自動化測試（pytest.ini 只收集這裡）
-├── md/                            # 專案文件（規格/進度/物理驗證原則/待決問題等，見下方索引）
-├── Training/                      # YOLO 模型權重（best_v1~v7.pt）+ MediaPipe pose 模型
-├── training_frames/、training_photo/、test_frames_output/   # 訓練/除錯用影格圖片輸出
-├── extract_training_frames.py    # 根目錄現役工具：手動指定時間區段從影片擷取訓練幀
-└── test_detection_frames.py      # 根目錄孤兒腳本：YOLO 偵測+標註視覺化測試用（硬編碼路徑，保留未分類）
-```
-
-## 處理流程（main.py 主線）
-
-1. **YOLO 推論**：`detector/yolo_tracker.py` 逐幀偵測 Ball / Bat / Bat-top /
-   Bat-buttom / Home-plate。
-2. **資料收集**：`main.py::_collect_data` 彙整全片偵測，分流成
-   `all_ball_dets`（全部球偵測）/ `bat_head_dets` / `bat_body_dets` / `hp_dets`。
-3. **球棒軌跡**：`detector/bat_tracker_cloud.py::BatCloudTracker` 點雲式過濾 →
-   揮棒視窗判定。
-4. **球體追蹤**：`detector/ball_tracker_cloud.py::CloudBallTracker` 點雲式過濾 →
-   `detector/trajectory_fitter.py` Sequential RANSAC 擬合 → 情境判定（T座／投球／
-   側拋）+ Contact Frame。
-5. **物理計算**：`physics/pipeline.py::compute_ball_physics()` 統一算 Contact
-   Frame／Velocity Window／Launch Angle／Exit Velocity。
-6. **軌跡驗證**：`physics/trajectory_validator.py` 事後合理性檢查（只影響除錯
-   面板與是否抑制繪製，不影響數值本身）。
-7. **疊圖輸出**：`visualizer/overlay.py` + `main.py::_DebugOverlay` 畫框線／
-   軌跡／數據面板，寫出 `*_tracked.mp4`。
-
-## 文件索引（`md/`）
-
-- `md/PROJECT_SPEC.md` — 專案規格總覽（目標平台、MVP 功能、編碼規範）
-- `md/CONTEXT.md` — 領域術語表（Ball Physics 相關概念的精確定義）
-- `md/PHYSICS_VALIDATION_PRINCIPLES.md` — 物理驗證原則
-- `md/PROJECT_PROGRESS_0705.md` — 開發進度記錄
-- `md/待決問題.md` — 待決問題權威追蹤清單（最新，優先參考）
-- `md/BAT_CLOUD_MERGE_NOTES.md` — BatCloudTracker 合併筆記
-- `md/prd.md` — 產品需求文件
-
-## 已知限制
-
-- `tools/homography.py` 整套本壘板角點提取／Homography 子系統目前**未被
-  main.py 引用**，純屬診斷工具，是否要整合進主線仍待決定。
-- `detector/pose_tracker.py` 姿勢追蹤為實驗性功能，未整合進 main.py。
+KISS · YAGNI · DRY · SOLID；Google Python 風格；pylint（設定見 `.pylintrc`）。
+**嚴禁**：魔術數字、硬編碼、靜默忽略例外、`from x import *`、被註解的死碼、旗標參數。所有配置集中於 `config/constants.py`。
