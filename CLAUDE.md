@@ -2,13 +2,19 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Project goals, architecture, commands and coding standards are in `README.md`. Status, open issues, decisions and physics validation principles are in `md/PROJECT_PROGRESS.md`. This file only holds rules those do not state.
+Project goals, architecture and commands are in `README.md`. Status, open issues, decisions and physics validation principles are in `md/PROJECT_PROGRESS.md`. This file only holds rules those do not state.
 
 ## Working rules
 - If anything is uncertain, ask first and change files only after the user confirms.
 - Write or update records and docs only when the user explicitly asks (「更新」, 「記錄」). Requests to list or explain (「列出」, 「顯示」, 「說給我聽」) get a text reply with no file changes.
 - Keep project docs to `README.md` (goals and architecture) and `md/PROJECT_PROGRESS.md` (everything else). Do not create new md files for progress, issues or decisions.
 - Before changing detection, trajectory filtering or contact-frame logic, read the physics validation principles in the appendix of `md/PROJECT_PROGRESS.md`.
+
+## Coding standards
+
+- KISS, YAGNI, DRY, SOLID; Google Python style; pylint with `.pylintrc`.
+- Forbidden: magic numbers, hardcoded values, silently ignored exceptions, `from x import *`, commented-out dead code, flag parameters.
+- All configuration lives in `config/constants.py`.
 
 ## Must not get wrong
 
