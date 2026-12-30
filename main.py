@@ -375,7 +375,8 @@ class _DebugOverlay:
         h, w = out.shape[:2]
         cv2.rectangle(out, (4, 4), (w - 4, h - 4), (0, 255, 80), 6)
         cv2.putText(out, "CONTACT", (20, 70), self._font, 2.0, (0, 255, 80), 3)
-        if result.launch_angle is None:
+        # 沒有接觸後球位置就無法判斷箭頭方向
+        if result.launch_angle is None or not result.velocity_post:
             return
         bx, by = self._get_contact_ball_pos(frame_idx, w, h)
         angle_rad = math.radians(result.launch_angle)
