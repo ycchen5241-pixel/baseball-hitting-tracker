@@ -628,3 +628,9 @@ def apply_fps_scaling(fps: float) -> None:
 
     for name, base in _INVERSE_FRAME_COUNT_BASES.items():
         gvars[name] = max(1, round(base * pixel_scale))
+
+# ── 效能設定（只影響執行速度，不影響偵測與計算邏輯）──────────
+INFERENCE_BATCH_SIZE: int = 16        # 一次送進 YOLO 的幀數（6GB 顯卡可承受）
+FRAME_QUEUE_SIZE: int = 32            # 解碼／編碼執行緒的緩衝幀數上限
+OUTPUT_VIDEO_QSCALE: int = 3          # ffmpeg mpeg4 固定品質（越小畫質越高）
+OUTPUT_ENCODER_THREADS: int = 16      # mpeg4 編碼執行緒數（ffmpeg 上限 16）

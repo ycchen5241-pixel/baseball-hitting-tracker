@@ -14,7 +14,10 @@ from detector.barrel_tracker import BarrelTracker
 from detector.bat_tracker_cloud import BatCloudTracker
 from detector.ball_tracker_cloud import CloudBallTracker, CloudTrackResult
 from detector.centroid import make_raw_positions, BatPositionsInput
-from detector.yolo_tracker import load_model, run_inference, detect_content_roi
+from detector.frame_reader import read_frame_batches
+from detector.yolo_tracker import (
+    load_model, run_inference_batch, detect_content_roi,
+)
 
 from physics.pipeline import compute_ball_physics
 from physics.trajectory import (
@@ -28,6 +31,7 @@ from physics.trajectory_validator import (
 from visualizer.overlay import (
     draw_trajectory, draw_bat_trajectory, draw_data_panel, smooth_trajectory,
 )
+from visualizer.video_writer import open_video_writer
 
 
 MODEL_PATH = "Training/best_v7.pt"
@@ -135,21 +139,19 @@ def _collect_data(
     crop_roi = detect_content_roi(seed_frames) if seed_frames else None
 
     frame_index = 0
-    while True:
-        ret, frame = cap.read()
-        if not ret:
-            break
-        frame_detections = run_inference(model, frame, frame_index, crop_roi)
-        _collect_class_detections(data, frame_detections, frame_index)
+    for batch in read_frame_batches(cap, constants.INFERENCE_BATCH_SIZE):
+        detections = run_inference_batch(model, batch, frame_index, crop_roi)
+        for frame, frame_detections in zip(batch, detections):
+            _collect_class_detections(data, frame_detections, frame_index)
 
-        bp = barrel.update(frame_detections, frame_index)
-        if bp is not None:
-            data.barrel_pos.append(bp)
+            bp = barrel.update(frame_detections, frame_index)
+            if bp is not None:
+                data.barrel_pos.append(bp)
 
-        data.frames.append(frame.copy())
-        frame_index += 1
-        if frame_index % 100 == 0:
-            print(f"[main] {frame_index}/{total_frames} frames processed")
+            data.frames.append(frame)
+            frame_index += 1
+            if frame_index % 100 == 0:
+                print(f"[main] {frame_index}/{total_frames} frames processed")
 
     return data
 
@@ -463,9 +465,8 @@ def _write_output(
 ) -> None:
     """繪製軌跡與數據面板並寫出標注影片。"""
     # fps 取整避免非整數 timebase 超出 MPEG-4 規格限制（上限 65535）
-    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-    writer = cv2.VideoWriter(
-        ctx.output_path, fourcc, round(ctx.fps), (ctx.width, ctx.height)
+    writer = open_video_writer(
+        ctx.output_path, round(ctx.fps), (ctx.width, ctx.height)
     )
     ball_positions = result.ball_result.positions if result.ball_result else []
     ball_pos_map = {p.frame_index: p for p in ball_positions}
@@ -503,11 +504,10 @@ def _write_output(
     bat_drawn: list = []
     drawn: list = []
 
-    for i, frame in enumerate(data.frames):
-        # 每幀固定只複製一次：data.frames[i] 是 Phase 1 收集的原始影格，
-        # 後面所有疊圖步驟都直接在這份複製後的 buffer 上原地繪製
-        # （in-place），不再各自防禦性複製一次。
-        out = frame.copy()
+    for i, out in enumerate(data.frames):
+        # 所有疊圖步驟直接在原始影格上原地繪製（in-place）：影格寫出後
+        # 不會再被讀取，隨即從清單釋放以降低記憶體用量。
+        data.frames[i] = None
         # 球棒軌跡：從揮棒開始逐幀累積（BatCloudTracker 的 swing_windows
         # 已裁到延伸極限，不含拉回弧，不需再額外裁切）
         if i in bat_traj_map:
