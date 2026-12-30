@@ -198,12 +198,14 @@ def _render_panel_background(result: np.ndarray, layout: dict) -> None:
     """在 result 上就地繪製半透明黑色背景矩形。"""
     panel_x, panel_y = layout["panel_x"], layout["panel_y"]
     panel_w, panel_h = layout["panel_w"], layout["panel_h"]
-    overlay = result.copy()
-    cv2.rectangle(
-        overlay, (panel_x, panel_y),
-        (panel_x + panel_w, panel_y + panel_h), (0, 0, 0), -1,
-    )
-    cv2.addWeighted(overlay, 0.6, result, 0.4, 0, result)
+    # 只混合面板區域：區域外的像素混合前後相同，整幀複製是白費
+    # （+1 是因為 cv2.rectangle 的實心矩形包含右下邊界）
+    roi = result[
+        max(panel_y, 0):max(panel_y + panel_h + 1, 0),
+        max(panel_x, 0):max(panel_x + panel_w + 1, 0),
+    ]
+    if roi.size:
+        cv2.addWeighted(np.zeros_like(roi), 0.6, roi, 0.4, 0, roi)
 
 
 def _render_panel_text(

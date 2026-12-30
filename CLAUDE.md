@@ -15,7 +15,7 @@ Project goals, architecture and commands are in `README.md`. Status, open issues
 - KISS, YAGNI, DRY, SOLID; Google Python style; pylint with `.pylintrc`.
 - Forbidden: magic numbers, hardcoded values, silently ignored exceptions, `from x import *`, commented-out dead code, flag parameters.
 - All configuration lives in `config/constants.py`.
-
+- 當需要有測試檔時先寫測試功能確定能成功測試並不產生幻覺的時候再開始寫成正式程式，而測試程式不因後續程式而變動，除非有明確修改。
 ## Must not get wrong
 
 Breaking these raises no error; results are just silently wrong.

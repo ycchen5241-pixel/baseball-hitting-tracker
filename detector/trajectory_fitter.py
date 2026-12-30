@@ -99,10 +99,18 @@ def _fit_exact(pts: list, order: int) -> tuple:
     return coeffs_x, coeffs_y
 
 
-def _residual_2d(p, coeffs_x, coeffs_y) -> float:
+def _horner(coeffs: list, t: float) -> float:
+    """純量多項式求值；運算順序與 np.polyval 相同，但沒有逐次陣列開銷。"""
+    value = 0.0
+    for coeff in coeffs:
+        value = value * t + coeff
+    return value
+
+
+def _residual_2d(p, coeffs_x: list, coeffs_y: list) -> float:
     """點到擬合曲線的 2D 歐氏距離殘差（x、y 一起算，不分軸）。"""
-    pred_x = float(np.polyval(coeffs_x, p.frame_index))
-    pred_y = float(np.polyval(coeffs_y, p.frame_index))
+    pred_x = _horner(coeffs_x, p.frame_index)
+    pred_y = _horner(coeffs_y, p.frame_index)
     return math.hypot(p.x - pred_x, p.y - pred_y)
 
 
@@ -127,7 +135,7 @@ def _ransac_fit(candidates: list, order: int, rng: np.random.Generator):
         subset = [candidates[i] for i in idx]
         if len({p.frame_index for p in subset}) < k:
             continue  # 同一幀時間重複，無法唯一解多項式
-        coeffs_x, coeffs_y = _fit_exact(subset, order)
+        coeffs_x, coeffs_y = (c.tolist() for c in _fit_exact(subset, order))
         inlier_idx = [
             i for i, p in enumerate(candidates)
             if _residual_2d(p, coeffs_x, coeffs_y) <= tol
@@ -151,7 +159,7 @@ def _refine_by_mad(pts: list, order: int) -> list:
     污染誤殺」的問題。
     """
     fit_order = min(order, len(pts) - 1)
-    coeffs_x, coeffs_y = _fit_exact(pts, fit_order)
+    coeffs_x, coeffs_y = (c.tolist() for c in _fit_exact(pts, fit_order))
     residuals = [_residual_2d(p, coeffs_x, coeffs_y) for p in pts]
 
     med = statistics.median(residuals)

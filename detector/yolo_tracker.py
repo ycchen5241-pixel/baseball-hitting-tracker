@@ -188,6 +188,44 @@ def detect_content_roi(
     return best
 
 
+def run_inference_batch(
+    model: YOLO,
+    frames: list[np.ndarray],
+    start_index: int,
+    crop_roi: tuple[int, int] | None = None,
+) -> list[FrameDetections]:
+    """對連續多幀一次執行 YOLO 推論。
+
+    Args:
+        model: 已載入的 YOLO 模型。
+        frames: 連續的 BGR 影像（尺寸相同）。
+        start_index: frames[0] 的幀索引。
+        crop_roi: 同 run_inference()。
+
+    Returns:
+        與 frames 一一對應的偵測結果（坐標均為原圖座標系）。
+    """
+    y_offset = 0
+    infer_frames = frames
+    if crop_roi is not None:
+        y0, y1 = crop_roi
+        infer_frames = [frame[y0: y1 + 1] for frame in frames]
+        y_offset = y0
+
+    results = model(
+        infer_frames,
+        conf=constants.YOLO_CONFIDENCE_THRESHOLD,
+        iou=constants.YOLO_IOU_THRESHOLD,
+        agnostic_nms=False,
+        verbose=False,
+    )
+
+    return [
+        _to_frame_detections(result, model.names, start_index + i, y_offset)
+        for i, result in enumerate(results)
+    ]
+
+
 def run_inference(
     model: YOLO,
     frame: np.ndarray,
@@ -207,54 +245,48 @@ def run_inference(
     Returns:
         該幀的所有偵測結果（坐標均為原圖座標系）。
     """
-    y_offset = 0
-    infer_frame = frame
-    if crop_roi is not None:
-        y0, y1 = crop_roi
-        infer_frame = frame[y0: y1 + 1]
-        y_offset = y0
+    return run_inference_batch(model, [frame], frame_index, crop_roi)[0]
 
-    results = model(
-        infer_frame,
-        conf=constants.YOLO_CONFIDENCE_THRESHOLD,
-        iou=constants.YOLO_IOU_THRESHOLD,
-        agnostic_nms=False,
-        verbose=False,
-    )
 
+def _to_frame_detections(
+    result,
+    names: dict,
+    frame_index: int,
+    y_offset: int,
+) -> FrameDetections:
+    """把單幀的 ultralytics 結果轉成結構化偵測（y 座標映射回原圖）。"""
     frame_dets = FrameDetections(frame_index=frame_index)
+    boxes = result.boxes
+    if boxes is None:
+        return frame_dets
 
-    for result in results:
-        boxes = result.boxes
-        if boxes is None:
+    # 整批一次搬回 CPU：逐框讀取 GPU tensor 每次都要同步一次
+    rows = boxes.data.cpu().tolist()
+    for i, row in enumerate(rows):
+        class_name = names[int(row[-1])]
+        if class_name not in constants.VALID_CLASSES:
             continue
-        for i, box in enumerate(boxes):
-            class_id = int(box.cls[0])
-            class_name = model.names[class_id]
 
-            if class_name not in constants.VALID_CLASSES:
-                continue
+        x1, y1, x2, y2 = row[:4]
+        # 將 y 坐標映射回原圖
+        y1 += y_offset
+        y2 += y_offset
+        confidence = row[-2]
 
-            x1, y1, x2, y2 = box.xyxy[0].tolist()
-            # 將 y 坐標映射回原圖
-            y1 += y_offset
-            y2 += y_offset
-            confidence = float(box.conf[0])
+        kpts = None
+        if result.keypoints is not None:
+            kp_xy = result.keypoints.xy
+            if i < len(kp_xy):
+                kpts = kp_xy[i].cpu().numpy().copy()
+                if kpts is not None and len(kpts):
+                    kpts[:, 1] += y_offset  # keypoint y 同樣偏移
 
-            kpts = None
-            if result.keypoints is not None:
-                kp_xy = result.keypoints.xy
-                if i < len(kp_xy):
-                    kpts = kp_xy[i].cpu().numpy().copy()
-                    if kpts is not None and len(kpts):
-                        kpts[:, 1] += y_offset  # keypoint y 同樣偏移
-
-            frame_dets.detections.append(Detection(
-                class_name=class_name,
-                bbox=(x1, y1, x2, y2),
-                confidence=confidence,
-                frame_index=frame_index,
-                keypoints=kpts,
-            ))
+        frame_dets.detections.append(Detection(
+            class_name=class_name,
+            bbox=(x1, y1, x2, y2),
+            confidence=confidence,
+            frame_index=frame_index,
+            keypoints=kpts,
+        ))
 
     return frame_dets
