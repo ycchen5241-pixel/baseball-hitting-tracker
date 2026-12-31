@@ -1,7 +1,3 @@
-"""
-Extract frames from 6-7s of video (every 2 frames) and run YOLO detection.
-Saves annotated images to test_frames_output/
-"""
 import cv2
 import os
 from pathlib import Path
@@ -11,17 +7,15 @@ MODEL_PATH = "Training/best_v7.pt"
 OUTPUT_DIR = "test_frames_output"
 START_SEC = 6.0
 END_SEC = 7.0
-FRAME_STEP = 2      # every 2 frames
-CONF_THRESHOLD = 0.1  # low threshold to catch weak detections
+FRAME_STEP = 2
+CONF_THRESHOLD = 0.1
 
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
-# --- Load YOLO model ---
 from ultralytics import YOLO
 model = YOLO(MODEL_PATH)
 print(f"Model loaded: {MODEL_PATH}")
 
-# --- Open video ---
 cap = cv2.VideoCapture(VIDEO_PATH)
 fps = cap.get(cv2.CAP_PROP_FPS)
 total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
@@ -44,7 +38,6 @@ while frame_idx <= end_frame:
     if (frame_idx - start_frame) % FRAME_STEP == 0:
         timestamp = frame_idx / fps
 
-        # Run detection
         results = model.predict(frame, conf=CONF_THRESHOLD, verbose=False)
         result = results[0]
 
@@ -58,11 +51,10 @@ while frame_idx <= end_frame:
             label = f"{model.names[cls]} {conf:.2f}"
             detections.append({"class": model.names[cls], "conf": conf, "bbox": (x1, y1, x2, y2)})
 
-            color = (0, 255, 0) if conf >= 0.5 else (0, 165, 255)  # green / orange
+            color = (0, 255, 0) if conf >= 0.5 else (0, 165, 255)
             cv2.rectangle(annotated, (x1, y1), (x2, y2), color, 2)
             cv2.putText(annotated, label, (x1, y1 - 6), cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 2)
 
-        # Overlay frame info
         info = f"Frame {frame_idx} | t={timestamp:.3f}s | detections={len(detections)}"
         cv2.putText(annotated, info, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 0), 2)
 

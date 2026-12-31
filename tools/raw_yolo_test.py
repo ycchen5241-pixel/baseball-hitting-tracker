@@ -1,7 +1,3 @@
-"""
-Raw YOLO detection test — renders every detected bbox with class/conf label.
-Usage: python tools/raw_yolo_test.py
-"""
 import sys
 from pathlib import Path
 
@@ -17,14 +13,14 @@ START_SEC   = 0.0
 END_SEC     = 4.3
 CONF_THRESH = 0.15
 OUT_FPS     = 60.0
-FRAME_STEP  = 1               # 片段模式：每幀都寫入影片
+FRAME_STEP  = 1
 
 CLASS_COLORS = {
-    "Ball":       (0, 255, 255),    # 黃色
-    "Bat":        (255, 200, 0),    # 天藍
-    "Bat-top":    (0, 165, 255),    # 橘
-    "Bat-buttom": (0, 80, 255),     # 紅橘
-    "Home-plate": (0, 255, 0),      # 綠
+    "Ball":       (0, 255, 255),
+    "Bat":        (255, 200, 0),
+    "Bat-top":    (0, 165, 255),
+    "Bat-buttom": (0, 80, 255),
+    "Home-plate": (0, 255, 0),
 }
 DEFAULT_COLOR = (200, 200, 200)
 
@@ -94,7 +90,6 @@ while fi < end_f:
     cv2.putText(vis, info, (10, 30),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 0), 2)
 
-    # 每 FRAME_STEP 幀寫一幀進影片
     if (fi - start_f) % FRAME_STEP == 0:
         out.write(vis)
         written_count += 1

@@ -1,13 +1,3 @@
-# tests/test_cloud_tracker.py
-# CloudBallTracker 點雲式追蹤器測試腳本
-#
-# Phase 1 — YOLO 推論，收集所有 ball 偵測（非 best-per-frame）
-# Phase 2 — CloudBallTracker 六階段管線
-# Phase 3 — 輸出點雲圖（PNG）+ 標注影片（MP4）
-#
-# 使用方式：
-#   py -3.12 tests/test_cloud_tracker.py <video_path> [--conf 0.25]
-
 import argparse
 import sys
 from dataclasses import dataclass, field
@@ -47,21 +37,16 @@ from physics.trajectory import (
 MODEL_PATH = "Training/best_v7.pt"
 HP_LOCK_MIN_CONF = 0.5
 
-# OpenCV BGR 格式
-_C_CLOUD   = (0, 200, 255)   # 橙黃
-_C_STATIC  = (100, 100, 255) # 粉紅
-_C_TSTAND  = (0, 255, 128)   # 黃綠
-_C_CONTACT = (255, 100, 0)   # 藍
+_C_CLOUD   = (0, 200, 255)
+_C_STATIC  = (100, 100, 255)
+_C_TSTAND  = (0, 255, 128)
+_C_CONTACT = (255, 100, 0)
 
-
-# ══════════════════════════════════════════════════════════════════════
-# Phase 1：YOLO 推論 + 資料收集
-# ══════════════════════════════════════════════════════════════════════
 
 @dataclass
 class _RawData:
-    all_ball_dets:  list  = field(default_factory=list)  # list[(fi, Detection)]
-    bat_head_dets:  dict  = field(default_factory=dict)  # {fi: Detection}
+    all_ball_dets:  list  = field(default_factory=list)
+    bat_head_dets:  dict  = field(default_factory=dict)
     bat_body_dets:  dict  = field(default_factory=dict)
     hp_locked_bbox: tuple | None = None
     barrel_pos:     list  = field(default_factory=list)
@@ -84,19 +69,16 @@ def _collect_raw(model, cap, total: int, crop_roi) -> _RawData:
 
         fd = run_inference(model, frame, fi, crop_roi)
 
-        # HP 鎖定
         if raw.hp_locked_bbox is None:
             hp = fd.best_by_class(constants.CLASS_HOME_PLATE)
             if hp and hp.confidence >= HP_LOCK_MIN_CONF:
                 raw.hp_locked_bbox = hp.bbox
                 print(f"  [collect] HP locked @ f{fi} conf={hp.confidence:.2f}")
 
-        # 收集所有 ball 偵測（不只是 best）
         for det in fd.get_by_class(constants.CLASS_BALL):
             if det.confidence >= thr and (det.bbox[2] - det.bbox[0]) <= max_s:
                 raw.all_ball_dets.append((fi, det))
 
-        # Bat / Barrel
         bh = fd.best_by_class(constants.CLASS_BAT_HEAD)
         if bh:
             raw.bat_head_dets[fi] = bh
@@ -116,14 +98,6 @@ def _collect_raw(model, cap, total: int, crop_roi) -> _RawData:
 
 
 def _build_bat_positions(raw: _RawData, fps: float) -> list:
-    """Bat trail pipeline：P25 過濾 → gap-fill → BatCloudTracker，供接觸幀
-    判斷用清洗過的球棒軌跡（見 PHYSICS_VALIDATION_PRINCIPLES.md B2「球棒的
-    角色」——信心度佐證用途，資料品質不好會讓佐證本身不可靠）。
-
-    Returns:
-        落在揮棒視窗內的乾淨球棒軌跡點（list[BallPosition]）；無 Bat-top
-        偵測時回傳空清單。
-    """
     bat_head_f = filter_dets_by_p25(raw.bat_head_dets)
     bat_head_filled = fill_bat_top_gaps_with_body(bat_head_f, raw.bat_body_dets)
     bat_raw = extract_bat_swing_trajectory(bat_head_filled)
@@ -141,10 +115,6 @@ def _build_bat_positions(raw: _RawData, fps: float) -> list:
     ]
 
 
-# ══════════════════════════════════════════════════════════════════════
-# 物理計算
-# ══════════════════════════════════════════════════════════════════════
-
 def _compute_physics(
     ball_result: CloudTrackResult,
     bat_head_dets: dict,
@@ -153,11 +123,6 @@ def _compute_physics(
     fps: float,
     label: str,
 ) -> BallPhysicsResult:
-    """Ball Physics 計算，實作見 physics/pipeline.py::compute_ball_physics()
-    （2026-07-26 抽出，main.py／test_side_view_ev.py 共用同一份實作，見
-    CONTEXT.md）。此前這裡呼叫 find_contact_frame() 時漏傳 barrel_positions，
-    Path A（距離最小值）備援訊號實際上從未生效；改用共用實作後一併修正。
-    """
     res = compute_ball_physics(
         ball_result, bat_head_dets, barrel_pos, hp_locked_bbox, fps,
     )
@@ -181,10 +146,6 @@ def _compute_physics(
     return res
 
 
-# ══════════════════════════════════════════════════════════════════════
-# Stage 逐步診斷輸出
-# ══════════════════════════════════════════════════════════════════════
-
 def _build_trajectory_figure(
     title: str,
     pts: list,
@@ -196,7 +157,6 @@ def _build_trajectory_figure(
     impact_frame: int | None = None,
     impact_xy: tuple | None = None,
 ) -> None:
-    """三子圖共用繪製核心（XY / X vs Time / Y vs Time）。呼叫後需自行 savefig + close。"""
     sc_list = static_clusters or []
     all_fi  = [fi for fi, _ in raw.all_ball_dets]
     all_cx  = [(d.bbox[0] + d.bbox[2]) / 2 for _, d in raw.all_ball_dets]
@@ -221,7 +181,6 @@ def _build_trajectory_figure(
     if tstand:
         ax1.plot(tstand.cx, tstand.cy, 'g*', markersize=18, label='T-stand')
 
-    # 接觸幀標記：pts 裡離 contact_frame 最近的那個點，用顯眼顏色單獨標出
     contact_pt = None
     if contact_frame is not None and pts:
         contact_pt = min(pts, key=lambda p: abs(p.frame_index - contact_frame))
@@ -332,7 +291,6 @@ def _save_trajfit_png(
     fit_result, raw: _RawData, fps: float, total: int, scenario: str,
     out_path: str,
 ) -> None:
-    """TrajectoryFitter 結果視覺化：每個線段一種顏色，標示角色與交界幀。"""
     if not _HAS_MATPLOTLIB:
         print(f"[trajfit] matplotlib not installed — skipping")
         return
@@ -416,7 +374,6 @@ def _run_stages(raw: _RawData, bat_positions: list, fps: float, total: int, base
         _save_stage_png(label, pts, raw, fps, total,
                         f"{base}_{label}.png", **kw)
 
-    # Stage 0: P25 大框過濾
     filtered = _p25_filter(raw.all_ball_dets)
     candidates = sorted([
         BallPosition(
@@ -429,24 +386,19 @@ def _run_stages(raw: _RawData, bat_positions: list, fps: float, total: int, base
     ], key=lambda p: p.frame_index)
     save("s0_p25", candidates)
 
-    # Stage 1: 靜止叢集識別（顯示叢集但不移除點）
     static_clusters = _build_static_clusters(candidates)
     save("s1_static_identified", candidates, static_clusters=static_clusters)
 
-    # Stage 2: 靜止點移除
     sparse = _remove_static(candidates, static_clusters)
     save("s2_static_removed", sparse, static_clusters=static_clusters)
 
-    # Stage 3: 時序雜訊過濾
     flight_pts = _filter_noise_segments(sparse)
     save("s3_noise_filtered", flight_pts, static_clusters=static_clusters)
 
-    # Stage 4: 情況判斷（不移除點，僅標注 scenario）
     scenario = _detect_scenario(flight_pts, static_clusters, total)
     save("s4_scenario", flight_pts, static_clusters=static_clusters,
          scenario=scenario)
 
-    # Stage 4b: 第二輪靜止叢集移除（門檻收緊，攔截第一輪漏網的靜止殘留）
     round2_static = _build_static_clusters(
         flight_pts, max_spread=constants.CLOUD_STATIC_ROUND2_MAX_SPREAD_PX,
     )
@@ -454,13 +406,10 @@ def _run_stages(raw: _RawData, bat_positions: list, fps: float, total: int, base
     save("s4b_static_round2", flight_pts, static_clusters=round2_static,
          scenario=scenario)
 
-    # DEBUG: 暫存 flight_pts，供除錯腳本重複使用，避免每次重跑 YOLO
     import pickle
     with open(r"C:\Users\akk10\.claude\jobs\4940137d\tmp\flight_pts_debug.pkl", "wb") as _f:
         pickle.dump({"flight_pts": flight_pts, "scenario": scenario}, _f)
 
-    # TrajectoryFitter：Sequential RANSAC 遞迴擬合（取代 Stage5+impact 的新方案）
-    # 直接吃 Stage 3 輸出的 flight_pts，不依賴 contact_frame
     fit_result = fit_trajectory_segments(flight_pts, scenario)
     _save_trajfit_png(fit_result, raw, fps, total, scenario,
                        f"{base}_s_trajfit.png")
@@ -470,14 +419,8 @@ def _run_stages(raw: _RawData, bat_positions: list, fps: float, total: int, base
     print(f"[trajfit] discarded={len(fit_result.discarded)} "
           f"boundary={fit_result.boundary_frames}")
 
-    # Stage 6（前移）: T座身份辨識 + 接觸幀判斷（見 PHYSICS_VALIDATION_PRINCIPLES.md
-    # B2/C2/C4/C5：轉折點/T座位置本身即為擊球點，球棒不參與此數值決定）
     flight_seg = next((s for s in fit_result.segments if s.role == "flight"), None)
 
-    # 單幀異常跳點誤切飛行段的合併修復——與 CloudBallTracker.process()
-    # 生產路徑同步（見與使用者討論 2026-07-28/29），須在 T 座身份辨識
-    # 與後續 contact/impact 判斷之前執行，讓診斷路徑跟生產路徑用同一份
-    # 已合併的 flight_seg。
     _merge_flight_extension_segment(fit_result, flight_seg)
 
     tstand = _identify_tstand(static_clusters, bat_positions, flight_seg, total)
@@ -490,7 +433,6 @@ def _run_stages(raw: _RawData, bat_positions: list, fps: float, total: int, base
     save("s6_contact", flight_pts, static_clusters=static_clusters,
          tstand=tstand, contact_frame=contact, scenario=scenario)
 
-    # 截斷（撞網偵測）：先於 MAD，移除滾動段避免汙染中位數
     post_pts = ([p for p in flight_pts if p.frame_index > contact]
                 if contact is not None else flight_pts)
     flight_only, impact_frame = _truncate_at_impact(post_pts)
@@ -499,7 +441,6 @@ def _run_stages(raw: _RawData, bat_positions: list, fps: float, total: int, base
          static_clusters=static_clusters, tstand=tstand,
          contact_frame=contact, scenario=scenario)
 
-    # Stage 5: MAD 離群值移除（輸入已是純飛行段）
     clean_pts = _filter_axis_outliers(flight_only, scenario)
     save("s5_mad_filtered", clean_pts, static_clusters=static_clusters,
          tstand=tstand, contact_frame=contact, scenario=scenario)
@@ -510,7 +451,6 @@ def _run_stages(raw: _RawData, bat_positions: list, fps: float, total: int, base
 def _find_impact_xy(
     impact_frame: int, all_ball_dets: list
 ) -> tuple[float, float] | None:
-    """從 raw YOLO 偵測中找最接近 impact_frame 的球中心座標。"""
     det_map = {fi: det for fi, det in all_ball_dets}
     for delta in range(6):
         for fi in (impact_frame + delta, impact_frame - delta):
@@ -519,10 +459,6 @@ def _find_impact_xy(
                 return (d.bbox[0] + d.bbox[2]) / 2, (d.bbox[1] + d.bbox[3]) / 2
     return None
 
-
-# ══════════════════════════════════════════════════════════════════════
-# 輸出 1：點雲圖（PNG）
-# ══════════════════════════════════════════════════════════════════════
 
 def _save_pointcloud(
     raw: _RawData,
@@ -561,10 +497,6 @@ def _save_pointcloud(
     print(f"[cloud] pointcloud PNG → {out_path}")
 
 
-# ══════════════════════════════════════════════════════════════════════
-# 輸出 2：標注影片
-# ══════════════════════════════════════════════════════════════════════
-
 def _render_video(
     video_path: str,
     raw: _RawData,
@@ -598,42 +530,33 @@ def _render_video(
             break
         out = frame.copy()
 
-        # 所有 raw YOLO ball bbox（細框）
         for det in raw_map.get(fi, []):
             x1, y1, x2, y2 = (int(v) for v in det.bbox)
             cv2.rectangle(out, (x1, y1), (x2, y2), (0, 180, 255), 1)
 
-        # 靜止黑名單（常駐 ×）
         for sc in result.static_blacklist:
             cv2.drawMarker(out, (int(sc.cx), int(sc.cy)), _C_STATIC,
                            cv2.MARKER_CROSS, 22, 2)
 
-        # T 座球（常駐 ★）
         if result.tstand_cluster:
             ts = result.tstand_cluster
             cv2.drawMarker(out, (int(ts.cx), int(ts.cy)), _C_TSTAND,
                            cv2.MARKER_STAR, 24, 2)
 
-        # Cloud 追蹤點
         if fi in clean_map:
             cx, cy = int(clean_map[fi].x), int(clean_map[fi].y)
             cv2.circle(out, (cx, cy), 8, _C_CLOUD, -1)
             cv2.circle(out, (cx, cy), 9, (0, 0, 0), 1)
 
-        # 完整飛行軌跡線（跟 cloud.png 散點圖同一個資料來源 result.positions，
-        # 含契合點/反彈點；物理計算用的速度視窗 phys.velocity_post 只用於
-        # LA/EV 數值運算，不影響這裡的視覺化畫線——見與使用者討論 2026-07-24）
         if fi in clean_map:
             trail.append((int(clean_map[fi].x), int(clean_map[fi].y)))
         for k in range(1, len(trail)):
             cv2.line(out, trail[k - 1], trail[k], _C_CLOUD, 2)
 
-        # 接觸幀高亮
         if fi == result.contact_frame:
             cv2.rectangle(out, (4, 4), (w - 4, h - 4), _C_CONTACT, 4)
             cv2.putText(out, "CONTACT [Cloud]", (20, 60), font, 1.2, _C_CONTACT, 2)
 
-        # HUD
         cv2.putText(out, f"F:{fi:04d}", (12, 28), font, 0.55, (180, 180, 180), 1)
         info = (
             f"[Cloud] {len(result.positions)}pts  "
@@ -655,10 +578,6 @@ def _render_video(
     writer.release()
     print(f"[cloud] video → {out_path}")
 
-
-# ══════════════════════════════════════════════════════════════════════
-# 主流程
-# ══════════════════════════════════════════════════════════════════════
 
 def run(video_path: str, conf: float, no_trunc: bool = False,
         stages: bool = False) -> None:
@@ -687,7 +606,6 @@ def run(video_path: str, conf: float, no_trunc: bool = False,
     cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
     crop_roi = detect_content_roi(seed_frames) if seed_frames else None
 
-    # Phase 1
     print("\n[cloud] Phase 1: YOLO inference…")
     raw = _collect_raw(model, cap, total, crop_roi)
     cap.release()
@@ -695,33 +613,27 @@ def run(video_path: str, conf: float, no_trunc: bool = False,
           f"| bat={len(raw.bat_head_dets)} "
           f"| hp={'LOCKED' if raw.hp_locked_bbox else 'NOT FOUND'}")
 
-    # Phase 1b: BatCloudTracker（清洗過的球棒軌跡，供 T座身份辨識 + 接觸幀
-    # 信心度佐證使用，見 PHYSICS_VALIDATION_PRINCIPLES.md B2「球棒的角色」）
     bat_positions = _build_bat_positions(raw, fps)
     print(f"[cloud] bat trail (cleaned): {len(bat_positions)} pts")
 
-    # --stages モード：逐 Stage 輸出 PNG，不跑完整分析
     if stages:
         print("\n[cloud] Stages mode: generating per-stage PNGs…")
         base = str(Path(video_path).with_suffix(""))
         _run_stages(raw, bat_positions, fps, total, base)
         return
 
-    # Phase 2: CloudBallTracker
     print("\n[cloud] Phase 2: CloudBallTracker…")
     result = CloudBallTracker().process(
         raw.all_ball_dets, BatPositionsInput.cleaned(bat_positions), total,
         skip_truncation=no_trunc,
     )
 
-    # Phase 2b: Physics
     print("\n[cloud] Phase 2b: Physics…")
     phys = _compute_physics(
         result, raw.bat_head_dets, raw.barrel_pos,
         raw.hp_locked_bbox, fps, "Cloud",
     )
 
-    # 摘要
     print("\n" + "=" * 55)
     print("  CLOUD TRACKER RESULT")
     print("=" * 55)
@@ -746,7 +658,6 @@ def run(video_path: str, conf: float, no_trunc: bool = False,
         print(f"  {name:<38} {str(val):>12}")
     print("=" * 55)
 
-    # Phase 3: 輸出
     base = str(Path(video_path).with_suffix(""))
     suffix = "_cloud_no_trunc" if no_trunc else "_cloud"
     _save_pointcloud(raw, result, fps, total, base + suffix + ".png")

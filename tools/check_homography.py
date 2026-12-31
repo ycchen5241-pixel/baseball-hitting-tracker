@@ -1,6 +1,3 @@
-# check_homography.py
-# Verify Homography scale: corner points projected to metric coords vs actual dimensions
-
 import math
 import sys
 from pathlib import Path
@@ -23,16 +20,14 @@ from tools.homography import (
 
 MODEL_PATH = "Training/best_v7.pt"
 
-# MLB standard dimensions (cm)
 EXPECTED = {
-    "front  (FL-FR)": constants.HOME_PLATE_FRONT_WIDTH_CM,   # 43.18
-    "left   (FL-BL)": constants.HOME_PLATE_SIDE_LENGTH_CM,   # 21.59
-    "right  (FR-BR)": constants.HOME_PLATE_SIDE_LENGTH_CM,   # 21.59
-    "diagR  (BR-TIP)": constants.HOME_PLATE_REAR_DIAGONAL_CM, # 30.48
-    "diagL  (BL-TIP)": constants.HOME_PLATE_REAR_DIAGONAL_CM, # 30.48
+    "front  (FL-FR)": constants.HOME_PLATE_FRONT_WIDTH_CM,
+    "left   (FL-BL)": constants.HOME_PLATE_SIDE_LENGTH_CM,
+    "right  (FR-BR)": constants.HOME_PLATE_SIDE_LENGTH_CM,
+    "diagR  (BR-TIP)": constants.HOME_PLATE_REAR_DIAGONAL_CM,
+    "diagL  (BL-TIP)": constants.HOME_PLATE_REAR_DIAGONAL_CM,
 }
 
-# Segment definitions for 5-point [FL, FR, BR, TIP, BL]
 _SEGMENTS_5PT = [
     ("front  (FL-FR)", 0, 1),
     ("left   (FL-BL)", 0, 4),
@@ -41,7 +36,6 @@ _SEGMENTS_5PT = [
     ("diagL  (BL-TIP)", 4, 3),
 ]
 
-# Segment definitions for 4-point [FL, FR, BR, BL]
 _SEGMENTS_4PT = [
     ("front  (FL-FR)", 0, 1),
     ("left   (FL-BL)", 0, 3),
@@ -54,7 +48,6 @@ def _dist(p1, p2):
 
 
 def _draw_corners(frame, corners_px, method):
-    """Draw corner points and labels onto frame."""
     out = frame.copy()
     labels = (
         ["FL", "FR", "BR", "TIP", "BL"]
@@ -97,7 +90,6 @@ def check(video_path: str) -> None:
     constants.apply_fps_scaling(fps)
     print(f"[check] {total} frames @ {fps:.0f} fps")
 
-    # Scan all frames, keep best home_plate detection
     best_fi, best_conf, best_det, best_frame = -1, 0.0, None, None
     fi = 0
     while True:
@@ -125,7 +117,6 @@ def check(video_path: str) -> None:
     bh = best_det.bbox[3] - best_det.bbox[1]
     print(f"[check] bbox size: {bw:.0f}x{bh:.0f} px")
 
-    # Corner extraction (mirrors _build_homography in main.py)
     corners, method = None, None
     if best_det.keypoints is not None:
         try:
@@ -149,7 +140,6 @@ def check(video_path: str) -> None:
     for label, pt in zip(labels, corners):
         print(f"  {label}: ({pt[0]:.1f}, {pt[1]:.1f}) px")
 
-    # Least-squares H for diagnostic reprojection error
     if len(corners) == 5:
         h_ls, _ = cv2.findHomography(corners, HOME_PLATE_REAL_COORDS_5PT, 0)
         if h_ls is not None:
@@ -166,7 +156,6 @@ def check(video_path: str) -> None:
                     f"real({rx:.2f}, {ry:.2f}) err={err:.2f}cm"
                 )
 
-    # Compute RANSAC homography
     try:
         h_mat = compute_homography(corners)
     except ValueError as e:
@@ -176,7 +165,6 @@ def check(video_path: str) -> None:
     valid = validate_homography(h_mat, corners, constants.HOMOGRAPHY_VALIDATE_MAX_ERROR_CM)
     print(f"\n[check] Homography validation: {'PASS' if valid else 'FAIL'}")
 
-    # Project corners to metric
     print("[check] Corner metric coords (cm):")
     metric_pts = []
     for label, pt in zip(labels, corners):
@@ -184,7 +172,6 @@ def check(video_path: str) -> None:
         metric_pts.append((mx, my))
         print(f"  {label}: ({mx:.2f}, {my:.2f}) cm")
 
-    # Edge comparison table
     print(f"\n{'='*62}")
     print(f"  {'Segment':<20}  {'Measured':>10}  {'Expected':>10}  {'Err(cm)':>9}  {'Err%':>6}")
     print(f"{'='*62}")
@@ -217,7 +204,6 @@ def check(video_path: str) -> None:
         print("[check] Result: Significant scale errors detected")
         print("        Check plate dimension constants and corner ordering")
 
-    # Save debug image
     debug_img = _draw_corners(best_frame, corners, method)
     out_path = video_path.rsplit(".", 1)[0] + "_hp_debug.jpg"
     cv2.imwrite(out_path, debug_img)
