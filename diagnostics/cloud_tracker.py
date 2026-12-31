@@ -29,6 +29,7 @@ from detector.barrel_tracker import BarrelTracker
 from detector.centroid import BallPosition, BatPositionsInput
 from detector.trajectory_fitter import fit_trajectory_segments
 from detector.yolo_tracker import load_model, run_inference, detect_content_roi
+from detector.frame_timing import read_frame_times
 from physics.pipeline import compute_ball_physics, BallPhysicsResult
 from physics.trajectory import (
     extract_bat_swing_trajectory, filter_dets_by_p25, fill_bat_top_gaps_with_body,
@@ -122,9 +123,10 @@ def _compute_physics(
     hp_locked_bbox: tuple | None,
     fps: float,
     label: str,
+    frame_times: list[float],
 ) -> BallPhysicsResult:
     res = compute_ball_physics(
-        ball_result, bat_head_dets, barrel_pos, hp_locked_bbox, fps,
+        ball_result, bat_head_dets, barrel_pos, hp_locked_bbox, fps, frame_times,
     )
     print(f"[{label}] contact frame = {res.contact}")
     if res.contact is None:
@@ -632,6 +634,7 @@ def run(video_path: str, conf: float, no_trunc: bool = False,
     phys = _compute_physics(
         result, raw.bat_head_dets, raw.barrel_pos,
         raw.hp_locked_bbox, fps, "Cloud",
+        read_frame_times(video_path),
     )
 
     print("\n" + "=" * 55)

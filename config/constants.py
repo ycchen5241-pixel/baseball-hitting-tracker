@@ -1,4 +1,10 @@
 VIDEO_FPS = 240
+CAPTURE_FPS_TOLERANCE_RATIO: float = 0.05
+CAPTURE_FPS_PROBE_FRAMES: int = 30
+PLATE_POSE_MAX_ERROR_PX: float = 8.0
+TEE_BALL_MIN_HEIGHT_CM: float = 40.0
+TEE_BALL_MAX_HEIGHT_CM: float = 140.0
+FULL_FRAME_DIAGONAL_MM: float = 43.2666
 MS_TO_KMH = 3.6
 
 # https://mktg.mlbstatic.com/mlb/official-information/2024-official-baseball-rules.pdf

@@ -11,6 +11,7 @@ from config import constants
 def read_frame_batches(
     cap: cv2.VideoCapture,
     batch_size: int,
+    frame_times: list[float],
 ) -> Iterator[list[np.ndarray]]:
     frames: queue.Queue = queue.Queue(maxsize=constants.FRAME_QUEUE_SIZE)
     errors: list[BaseException] = []
@@ -21,6 +22,7 @@ def read_frame_batches(
                 ret, frame = cap.read()
                 if not ret:
                     break
+                frame_times.append(cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0)
                 frames.put(frame)
         except Exception as exc:  # pylint: disable=broad-exception-caught
             errors.append(exc)

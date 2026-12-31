@@ -21,7 +21,7 @@ Project goals, architecture and commands are in `README.md`. Status, open issues
 Breaking these raises no error; results are just silently wrong.
 
 - `Bat-buttom` is a typo baked into the training labels. Do not fix it.
-- Exit Velocity assumes 240fps video (`constants.VIDEO_FPS`). Numbers from other frame rates are invalid.
+- Only 240fps captures (`constants.VIDEO_FPS`) are in scope; `main.py` rejects other rates. Phone clips drop frames, so Exit Velocity takes each frame's timestamp: never derive elapsed time from `frame_index / fps`.
 - Ball physics lives only in `physics/pipeline.py::compute_ball_physics()`. Change it there, never as a copy in a caller.
 
 ## Changes that must travel together

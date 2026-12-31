@@ -22,6 +22,7 @@ def compute_ball_physics(
     barrel_positions: list,
     hp_locked_bbox: tuple[float, float, float, float] | None,
     fps: float,
+    frame_times: list[float] | None = None,
 ) -> BallPhysicsResult:
     contact = ball_result.contact_frame
     if contact is None:
@@ -46,7 +47,7 @@ def compute_ball_physics(
     if hp_locked_bbox is not None:
         try:
             exit_velocity = calculate_exit_velocity_side_view(
-                velocity_post, hp_locked_bbox, fps,
+                velocity_post, hp_locked_bbox, fps, frame_times,
             )
         except ValueError:
             pass

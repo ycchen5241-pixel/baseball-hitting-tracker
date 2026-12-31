@@ -11,6 +11,9 @@ from detector.bat_tracker_cloud import BatCloudTracker
 from detector.ball_tracker_cloud import CloudBallTracker, CloudTrackResult
 from detector.centroid import make_raw_positions, BatPositionsInput
 from detector.frame_reader import read_frame_batches
+from detector.frame_timing import (
+    UnsupportedFrameRateError, probe_capture_fps, require_capture_fps,
+)
 from detector.yolo_tracker import (
     load_model, run_inference_batch, detect_content_roi,
 )
@@ -45,6 +48,7 @@ class _PipelineData:  # pylint: disable=too-many-instance-attributes
     hp_locked_bbox: tuple | None
     barrel_pos: list
     frames: list
+    frame_times: list = field(default_factory=list)
 
 
 @dataclass
@@ -126,7 +130,9 @@ def _collect_data(
     crop_roi = detect_content_roi(seed_frames) if seed_frames else None
 
     frame_index = 0
-    for batch in read_frame_batches(cap, constants.INFERENCE_BATCH_SIZE):
+    for batch in read_frame_batches(
+        cap, constants.INFERENCE_BATCH_SIZE, data.frame_times,
+    ):
         detections = run_inference_batch(model, batch, frame_index, crop_roi)
         for frame, frame_detections in zip(batch, detections):
             _collect_class_detections(data, frame_detections, frame_index)
@@ -216,6 +222,7 @@ def _run_physics(
 
     phys = compute_ball_physics(
         ball_result, data.bat_head_dets, data.barrel_pos, data.hp_locked_bbox, fps,
+        data.frame_times,
     )
     print(f"[main] Contact frame: {phys.contact}")
     if phys.contact is None:
@@ -434,12 +441,15 @@ def _write_output(
 
 
 def process_video(video_path: str) -> None:
-    print(f"[main] Loading model: {MODEL_PATH}")
-    model = load_model(MODEL_PATH)
-
     cap = cv2.VideoCapture(video_path)
     if not cap.isOpened():
         raise ValueError(f"Cannot open video: {video_path}")
+    require_capture_fps(
+        probe_capture_fps(cap, constants.CAPTURE_FPS_PROBE_FRAMES)
+    )
+
+    print(f"[main] Loading model: {MODEL_PATH}")
+    model = load_model(MODEL_PATH)
 
     fps = constants.VIDEO_FPS
     bat_fps = cap.get(cv2.CAP_PROP_FPS) or fps
@@ -472,4 +482,7 @@ if __name__ == "__main__":
         print("Example: py -3.12 main.py Test_vod/videoplayback.mp4")
         sys.exit(1)
 
-    process_video(sys.argv[1])
+    try:
+        process_video(sys.argv[1])
+    except UnsupportedFrameRateError as error:
+        sys.exit(f"[main] {error}")

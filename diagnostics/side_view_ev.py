@@ -15,6 +15,7 @@ from detector.bat_tracker_cloud import BatCloudTracker
 from detector.barrel_tracker import BarrelTracker
 from detector.centroid import make_raw_positions, BatPositionsInput
 from detector.yolo_tracker import load_model, run_inference, detect_content_roi
+from detector.frame_timing import read_frame_times
 from physics.pipeline import compute_ball_physics, BallPhysicsResult
 from physics.trajectory import (
     extract_bat_swing_trajectory, filter_dets_by_p25, fill_bat_top_gaps_with_body,
@@ -130,9 +131,11 @@ def _compute_physics(
     raw: _RawData,
     ball_result,
     fps: float,
+    frame_times: list[float],
 ) -> BallPhysicsResult:
     phys = compute_ball_physics(
         ball_result, raw.bat_head_dets, raw.barrel_pos, raw.hp_locked_bbox, fps,
+        frame_times,
     )
     print(f"[sv_ev] Contact frame: {phys.contact}")
     if phys.contact is None:
@@ -352,7 +355,9 @@ def run_side_view_ev_test(video_path: str, conf: float) -> None:
     )
 
     print("\n[sv_ev] Phase 2: Physics…")
-    phys = _compute_physics(raw, ball_result, fps)
+    phys = _compute_physics(
+        raw, ball_result, fps, read_frame_times(video_path),
+    )
 
     print("\n[sv_ev] Phase 3: Writing output…")
     out_path = str(Path(video_path).with_suffix("")) + "_sv_ev.mp4"
