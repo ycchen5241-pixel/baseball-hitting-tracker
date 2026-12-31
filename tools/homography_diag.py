@@ -1,11 +1,3 @@
-"""Diagnose home plate homography for 793471920.220478.mp4.
-
-Shows:
-  - Detected pixel corners (raw & sorted)
-  - Projected edge lengths (px → cm via H)
-  - Comparison to actual plate dimensions
-  - Visualised frame saved to Test_vod/
-"""
 import math
 import sys
 from pathlib import Path
@@ -26,15 +18,14 @@ from tools.homography import (
 
 VIDEO_PATH = "Test_vod/793471920.220478.mp4"
 OUT_IMG    = "Test_vod/793471920_homography_diag.jpg"
-TARGET_FRAME = 128          # frame where best H was found
+TARGET_FRAME = 128
 
 
-# ── Actual home plate dimensions (MLB standard, cm) ──────────────────
 ACTUAL = {
-    "front  (17 in)":   constants.HOME_PLATE_FRONT_WIDTH_CM,   # 43.18
-    "side L (8.5 in)":  constants.HOME_PLATE_SIDE_LENGTH_CM,   # 21.59
+    "front  (17 in)":   constants.HOME_PLATE_FRONT_WIDTH_CM,
+    "side L (8.5 in)":  constants.HOME_PLATE_SIDE_LENGTH_CM,
     "side R (8.5 in)":  constants.HOME_PLATE_SIDE_LENGTH_CM,
-    "diag L (12 in)":   constants.HOME_PLATE_REAR_DIAGONAL_CM, # 30.48
+    "diag L (12 in)":   constants.HOME_PLATE_REAR_DIAGONAL_CM,
     "diag R (12 in)":   constants.HOME_PLATE_REAR_DIAGONAL_CM,
 }
 
@@ -52,7 +43,6 @@ def main() -> None:
     fps = cap.get(cv2.CAP_PROP_FPS)
     constants.apply_fps_scaling(fps)
 
-    # ROI detection (same as main pipeline)
     seed = []
     for _ in range(10):
         ret, f = cap.read()
@@ -69,7 +59,6 @@ def main() -> None:
 
     model = load_model("Training/best_v7.pt")
 
-    # Seek to target frame
     cap.set(cv2.CAP_PROP_POS_FRAMES, TARGET_FRAME)
     ret, frame = cap.read()
     cap.release()
@@ -87,18 +76,15 @@ def main() -> None:
     print(f"YOLO confidence     : {hp.confidence:.3f}")
     bbox_px = hp.bbox
 
-    # ── Try corner extraction ─────────────────────────────────────────
     method = "?"
     corners5 = None
 
-    # 1. Keypoints from model
     if hp.keypoints is not None and len(hp.keypoints) >= 5:
         kp = hp.keypoints[:5]
         if np.any(kp > 0):
             corners5 = kp.astype(np.float32)
             method = "KEYPOINTS"
 
-    # 2. Canny
     if corners5 is None:
         try:
             corners5 = extract_home_plate_corners(frame, bbox_px)
@@ -106,17 +92,15 @@ def main() -> None:
         except ValueError as e:
             print(f"Canny failed: {e}")
 
-    # 3. BBOX fallback
     if corners5 is None:
         corners5 = bbox_corners(bbox_px)
         method = "BBOX fallback"
 
     print(f"Corner method       : {method}")
 
-    # Sort corners: [TL, TR, BR, BL] or 5-point
     if len(corners5) == 5:
-        sorted4 = sort_corners(corners5[:4])   # use top-4 for homography
-        tip = corners5[4]                       # back tip
+        sorted4 = sort_corners(corners5[:4])
+        tip = corners5[4]
         print("\n5 corners (raw px):")
         labels = ["TL", "TR", "BR", "BL", "TIP"]
         for lbl, pt in zip(labels, list(corners5)):
@@ -128,8 +112,7 @@ def main() -> None:
         for lbl, pt in zip(["TL","TR","BR","BL"], sorted4):
             print(f"  {lbl:4s}: ({pt[0]:7.1f}, {pt[1]:7.1f})")
 
-    # Pixel edge lengths
-    c = sorted4  # [TL, TR, BR, BL]
+    c = sorted4
     print("\nEdge lengths in pixels:")
     print(f"  front  TL→TR : {_edge_px(c[0],c[1]):.1f} px")
     print(f"  right  TR→BR : {_edge_px(c[1],c[2]):.1f} px")
@@ -139,7 +122,6 @@ def main() -> None:
         print(f"  diag   BR→TIP: {_edge_px(c[2], tip):.1f} px")
         print(f"  diag   BL→TIP: {_edge_px(c[3], tip):.1f} px")
 
-    # Homography
     try:
         h_mat = compute_homography(sorted4)
     except ValueError as e:
@@ -152,13 +134,11 @@ def main() -> None:
     )
     print(f"\nHomography validation: {'OK' if valid else 'FAIL'}")
 
-    # Project corners to cm
     corners_cm = [pixels_to_metric((pt[0], pt[1]), h_mat) for pt in sorted4]
     print("\nCorners in cm:")
     for lbl, pt_cm in zip(["TL","TR","BR","BL"], corners_cm):
         print(f"  {lbl:4s}: ({pt_cm[0]:8.2f}, {pt_cm[1]:8.2f}) cm")
 
-    # Edge lengths in cm
     print("\n── Edge comparison (projected vs actual) ───────────────────")
     print(f"  {'Edge':<18} {'Projected':>10} {'Actual':>10} {'Error':>10} {'Error%':>8}")
     print(f"  {'-'*18} {'-'*10} {'-'*10} {'-'*10} {'-'*8}")
@@ -181,7 +161,6 @@ def main() -> None:
         print(f"  {name:<18} {proj:>9.2f}  {actual:>9.2f}  "
               f"{err:>+9.2f}  {pct:>+7.1f}%{flag}")
 
-    # ── Visualise ─────────────────────────────────────────────────────
     vis = frame.copy()
     x1, y1, x2, y2 = [int(v) for v in bbox_px]
     cv2.rectangle(vis, (x1, y1), (x2, y2), (255, 200, 0), 1)

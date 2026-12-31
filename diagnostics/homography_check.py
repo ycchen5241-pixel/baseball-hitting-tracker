@@ -1,15 +1,3 @@
-# tests/test_homography.py
-# Homography 偵測工具 — 跳幀早退版
-#
-# 核心流程：跳幀取樣 → YOLO 找 HP（信心度門檻）→ KPT5 / Hough / 加權累積 Canny
-#           首幀通過幾何驗證即鎖定 H 矩陣，最多容忍 3 次連續無偵測
-#
-# 使用方式：
-#   py -3.12 tests/test_homography.py <video_path> [--conf 0.25]
-#
-# 輸出：
-#   - <video_name>_homography.jpg : 鎖定幀角點疊加截圖
-
 import argparse
 import math
 import sys
@@ -37,22 +25,17 @@ from tools.homography import (  # noqa: E402
 MODEL_PATH = "Training/best_v7.pt"
 EXAMPLE_VIDEO = "Test_vod/793888764.103208.mp4"
 
-# ── 取樣策略 ──────────────────────────────────────────────
-_SAMPLE_INTERVAL_SEC = 0.5    # 每 0.5 秒跳幀取一幀
-_MAX_FAILURES = 5             # 連續無偵測次數上限，超過即放棄
+_SAMPLE_INTERVAL_SEC = 0.5
+_MAX_FAILURES = 5
 
-# ── Home-plate 信心度門檻 ─────────────────────────────────
-HP_MIN_CONFIDENCE = 0.5       # 低於此值視為遮擋，計入失敗次數
+HP_MIN_CONFIDENCE = 0.5
 
-# ── 加權 Canny 候選點 ─────────────────────────────────────
-_MAX_CANDIDATE_CENTROIDS = 8  # 聚類後最多保留幾個 centroid（C(8,5)=56，避免組合爆炸）
-_CLUSTER_RADIUS_PX = 8.0      # 候選點聚類半徑（原始像素）
+_MAX_CANDIDATE_CENTROIDS = 8
+_CLUSTER_RADIUS_PX = 8.0
 
-# ── Hough ROI ─────────────────────────────────────────────
 _ROI_SCALE = 4
 _RATIO_TOLERANCE = 0.20
 
-# ── 角點顏色 / 標籤（順序：FL FR BR TIP BL）──────────────
 CORNER_COLORS_5PT = [
     (255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 0, 255), (0, 255, 255),
 ]
@@ -61,10 +44,6 @@ CORNER_COLORS = CORNER_COLORS_5PT[:4]
 CORNER_LABELS = CORNER_LABELS_5PT[:4]
 CIRCLE_RADIUS = 6
 
-
-# ──────────────────────────────────────────────────────
-# Drawing helpers
-# ──────────────────────────────────────────────────────
 
 def _put_label(frame, text, x, y, color):
     size, baseline = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 0.4, 1)
@@ -107,10 +86,6 @@ def draw_legend(frame):
     return frame
 
 
-# ──────────────────────────────────────────────────────
-# Geometry validation
-# ──────────────────────────────────────────────────────
-
 def _ratio_valid(corners: np.ndarray) -> bool:
     if corners is None or len(corners) < 4:
         return False
@@ -140,10 +115,6 @@ def _ratio_valid(corners: np.ndarray) -> bool:
     )
 
 
-# ──────────────────────────────────────────────────────
-# 5pt helper
-# ──────────────────────────────────────────────────────
-
 def _to_5pt(c: np.ndarray) -> np.ndarray:
     if len(c) == 5:
         return c.astype(np.float32)
@@ -151,19 +122,7 @@ def _to_5pt(c: np.ndarray) -> np.ndarray:
     return np.array([c[0], c[1], c[2], tip, c[3]], dtype=np.float32)
 
 
-# ──────────────────────────────────────────────────────
-# Fast pentagon sort（不呼叫 findHomography）
-# ──────────────────────────────────────────────────────
-
 def _fast_sort_pentagon(pts: np.ndarray) -> np.ndarray:
-    """5 角點排序為 [FL, FR, BR, TIP, BL]，不呼叫 findHomography。
-
-    對每個點嘗試作為 TIP，其餘 4 點用 sort_corners_polar 排序。
-    TIP 須同時滿足兩個幾何條件：
-      1. 比 BL/BR 中點更深（沿前→後方向的投影更大）
-      2. 橫向位置靠近 BL/BR 的中線（TIP 在五邊形的對稱軸上）
-    評分取最小橫向偏移的排列為最終結果。
-    """
     pts_f = pts.astype(np.float32)
     best_score = float('inf')
     best_arr = pts_f
@@ -171,7 +130,7 @@ def _fast_sort_pentagon(pts: np.ndarray) -> np.ndarray:
     for tip_idx in range(5):
         others = pts_f[[i for i in range(5) if i != tip_idx]]
         tip_pt = pts_f[tip_idx]
-        quad = sort_corners_polar(others)  # [FL, FR, BR, BL]
+        quad = sort_corners_polar(others)
 
         m_front = (quad[0] + quad[1]) / 2.0
         m_back = (quad[2] + quad[3]) / 2.0
@@ -185,9 +144,8 @@ def _fast_sort_pentagon(pts: np.ndarray) -> np.ndarray:
         tip_proj = float(np.dot(tip_pt - m_front, depth_unit))
 
         if back_proj < 1e-6 or tip_proj <= back_proj:
-            continue  # TIP 必須比 BL/BR 更深
+            continue
 
-        # 橫向偏移：TIP 應在 BL/BR 中線上（偏移越小越好）
         lateral = tip_pt - (m_front + tip_proj * depth_unit)
         front_half_w = float(np.linalg.norm(quad[1] - quad[0])) / 2.0
         score = float(np.linalg.norm(lateral)) / (front_half_w + 1e-6)
@@ -200,10 +158,6 @@ def _fast_sort_pentagon(pts: np.ndarray) -> np.ndarray:
 
     return best_arr
 
-
-# ──────────────────────────────────────────────────────
-# Weighted cumulative Canny corner extraction
-# ──────────────────────────────────────────────────────
 
 def _weighted_cluster_pts(pts: np.ndarray, weights: np.ndarray, radius: float) -> np.ndarray:
     used = [False] * len(pts)
@@ -288,10 +242,6 @@ def _weighted_canny_corners(
     return None, "FAIL"
 
 
-# ──────────────────────────────────────────────────────
-# Hough Lines corner detection (secondary path)
-# ──────────────────────────────────────────────────────
-
 def _enhance_roi(frame: np.ndarray, bbox, scale: int = _ROI_SCALE):
     x1, y1, x2, y2 = (int(v) for v in bbox)
     pad = max(5, (y2 - y1) // 4)
@@ -367,15 +317,9 @@ def _hough_corners(gray, x_off, y_off, scale):
     return _select_best_4_corners(orig, sort_fn=sort_corners_polar), "HOUGH4"
 
 
-# ──────────────────────────────────────────────────────
-# Frame-level corner extraction
-# ──────────────────────────────────────────────────────
-
 def _try_frame_corners(
     frame: np.ndarray, hp_det
 ) -> tuple[np.ndarray | None, str]:
-    """KPT5 → Hough → Weighted Canny. Returns (corners, method)."""
-    # 1. KPT5
     if hp_det.keypoints is not None:
         try:
             c = extract_corners_from_keypoints(hp_det.keypoints)
@@ -384,24 +328,18 @@ def _try_frame_corners(
         except ValueError:
             pass
 
-    # 2. Hough (4x upscale + CLAHE)
     enhanced, x_off, y_off, scale = _enhance_roi(frame, hp_det.bbox)
     if enhanced is not None:
         hcorners, hmeth = _hough_corners(enhanced, x_off, y_off, scale)
         if hcorners is not None and _ratio_valid(hcorners[:4]):
             return _to_5pt(hcorners[:4]) if len(hcorners) < 5 else hcorners, hmeth
 
-    # 3. Weighted cumulative Canny
     corners, method = _weighted_canny_corners(frame, hp_det.bbox)
     if corners is not None and _ratio_valid(corners[:4]):
         return _to_5pt(corners[:4]) if len(corners) < 5 else corners, method
 
     return None, "FAIL"
 
-
-# ──────────────────────────────────────────────────────
-# Seed frames helper
-# ──────────────────────────────────────────────────────
 
 def _read_seed_frames(cap: cv2.VideoCapture, n: int = 10) -> list[np.ndarray]:
     frames = []
@@ -414,14 +352,7 @@ def _read_seed_frames(cap: cv2.VideoCapture, n: int = 10) -> list[np.ndarray]:
     return frames
 
 
-# ──────────────────────────────────────────────────────
-# Main: jump-frame early-exit homography detection
-# ──────────────────────────────────────────────────────
-
 def run_homography_test(video_path: str, conf_threshold: float) -> None:
-    """跳幀早退：首幀通過幾何驗證即鎖定，最多容忍 _MAX_FAILURES 次連續無偵測。
-    輸出：_homography.jpg（鎖定幀）+ _test.mp4（所有取樣幀標註影片）。
-    """
     print(f"[homography] Loading model: {MODEL_PATH}")
     model = load_model(MODEL_PATH)
 
@@ -448,7 +379,6 @@ def run_homography_test(video_path: str, conf_threshold: float) -> None:
     out_fps = max(1.0, fps / interval)
     print(f"[homography] Sampling every {interval} frames ({_SAMPLE_INTERVAL_SEC}s)")
 
-    # 取樣幀標註影片
     video_out_path = str(Path(video_path).with_suffix("")) + "_test.mp4"
     fourcc = cv2.VideoWriter_fourcc(*"mp4v")
     writer = cv2.VideoWriter(video_out_path, fourcc, out_fps, (width, height))
@@ -465,7 +395,7 @@ def run_homography_test(video_path: str, conf_threshold: float) -> None:
     stable_corners: np.ndarray | None = None
     lock_method = "FAIL"
 
-    fi = round(fps)  # 從第 1 秒開始偵測，跳過影片開頭遮擋幀
+    fi = round(fps)
     while fi < total_frames:
         cap.set(cv2.CAP_PROP_POS_FRAMES, fi)
         ret, frame = cap.read()
@@ -483,7 +413,6 @@ def run_homography_test(video_path: str, conf_threshold: float) -> None:
             status = f"NO_HP conf={conf_str} failures={failure_count}/{_MAX_FAILURES}"
             print(f"[homography] frame {fi}: {status}")
             draw_frame_info(out, fi, status)
-            # 若 HP 被偵測但信心度不足，仍畫出 bbox 供參考
             if hp is not None:
                 x1, y1, x2, y2 = (int(v) for v in hp.bbox)
                 cv2.rectangle(out, (x1, y1), (x2, y2), (80, 80, 80), 1)
@@ -496,14 +425,12 @@ def run_homography_test(video_path: str, conf_threshold: float) -> None:
             fi += interval
             continue
 
-        # YOLO 偵測到本壘板，重置失敗計數
         failure_count = 0
 
         corners, method = _try_frame_corners(frame, hp)
         method_counts[method if method in method_counts else "FAIL"] += 1
         print(f"[homography] frame {fi}: HP conf={hp.confidence:.2f}  method={method}")
 
-        # 畫 YOLO bbox
         x1, y1, x2, y2 = (int(v) for v in hp.bbox)
         cv2.rectangle(out, (x1, y1), (x2, y2), (200, 200, 200), 1)
 
@@ -575,11 +502,6 @@ def _print_report(method_counts, locked, lock_method, lock_frame, video_path):
     print("=" * 60 + "\n")
 
 
-# ──────────────────────────────────────────────────────
-# Raw YOLO detection mode
-# ──────────────────────────────────────────────────────
-
-# 各類別固定顏色（BGR）
 _CLASS_COLORS = {
     "Ball":       (0, 255, 255),
     "Bat":        (255, 128, 0),
@@ -596,8 +518,6 @@ def run_raw_yolo(
     start_sec: float | None = None,
     end_sec: float | None = None,
 ) -> None:
-    """標出所有 YOLO 偵測的 bbox + 類別 + 信心度，輸出 _raw_yolo.mp4。
-    指定 start_sec/end_sec 時改為逐幀處理該時間段，否則跳幀取樣。"""
     print(f"[raw_yolo] Loading model: {MODEL_PATH}")
     model = load_model(MODEL_PATH)
 
@@ -619,7 +539,6 @@ def run_raw_yolo(
     if crop_roi:
         print(f"[raw_yolo] Content ROI (y): {crop_roi[0]} – {crop_roi[1]}")
 
-    # 時間段逐幀 vs. 全段跳幀
     if start_sec is not None or end_sec is not None:
         fi_start = int((start_sec or 0.0) * fps)
         fi_end   = min(total, int((end_sec * fps) + 1) if end_sec is not None else total)
@@ -658,7 +577,6 @@ def run_raw_yolo(
             cv2.putText(out, label, (x1, y1 - bl - 1),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 0, 0), 1)
 
-        # 顯示幀號與對應時間
         time_str = f"{fi/fps:.2f}s"
         draw_frame_info(out, fi, f"{time_str}  conf≥{conf_threshold:.2f}  {len(fd.detections)} det")
         writer.write(out)
@@ -674,10 +592,6 @@ def run_raw_yolo(
     writer.release()
     print(f"[raw_yolo] Output → {output_path}")
 
-
-# ──────────────────────────────────────────────────────
-# CLI
-# ──────────────────────────────────────────────────────
 
 def parse_args():
     parser = argparse.ArgumentParser(

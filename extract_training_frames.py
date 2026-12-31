@@ -1,13 +1,10 @@
-"""
-Extract frames every N frames from a video segment for training data.
-"""
 import cv2
 import os
 import sys
 
 VIDEO_PATH = sys.argv[1] if len(sys.argv) > 1 else ""
-START_SEC  = float(sys.argv[2]) if len(sys.argv) > 2 else 206.0   # 3:26
-END_SEC    = float(sys.argv[3]) if len(sys.argv) > 3 else 218.0   # 3:38
+START_SEC  = float(sys.argv[2]) if len(sys.argv) > 2 else 206.0
+END_SEC    = float(sys.argv[3]) if len(sys.argv) > 3 else 218.0
 FRAME_STEP = int(sys.argv[4])   if len(sys.argv) > 4 else 5
 OUTPUT_DIR = sys.argv[5]        if len(sys.argv) > 5 else "training_frames/jiangzhengho_3m26s"
 

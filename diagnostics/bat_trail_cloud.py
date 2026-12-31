@@ -1,19 +1,3 @@
-# tests/test_bat_trail_cloud.py
-# Bat-top 點雲式（cloud）軌跡視覺化 — 對照 test_bat_trail.py 的 arc-chain pipeline
-#
-# 流程：
-#   Phase 1: 逐幀 YOLO 偵測 + P25 bbox 過濾（沿用 BAT_HEAD_BBOX_P25_RATIO）
-#   Pipeline: BatCloudTracker（靜止叢集移除 → 雜訊段落過濾 → 速率離群值移除）
-#   Phase 2: 逐幀繪製各 stage 分類 + 揮棒視窗標示 + 累積軌跡線
-#   Diag:    印出各 pipeline 步驟點數（終端機）
-#
-# 使用方式：
-#   py -3.12 tests/test_bat_trail_cloud.py <video_path> [--conf 0.25]
-#
-# 輸出：
-#   <video_name>_bat_trail_cloud.mp4   標注影片
-#   <video_name>_bat_cloud.png         點雲分布圖（XY / X-vs-time / Y-vs-time）
-
 import argparse
 import sys
 from pathlib import Path
@@ -31,10 +15,10 @@ except ImportError:
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from config import constants                                       # noqa: E402
-from detector.bat_tracker_cloud import BatCloudTracker              # noqa: E402
+from config import constants  # noqa: E402
+from detector.bat_tracker_cloud import BatCloudTracker  # noqa: E402
 from detector.yolo_tracker import load_model, run_inference, detect_content_roi  # noqa: E402
-from physics.trajectory import (                                   # noqa: E402
+from physics.trajectory import (  # noqa: E402
     extract_bat_swing_trajectory, filter_dets_by_p25, fill_bat_top_gaps_with_body,
 )
 from visualizer.overlay import draw_bat_trajectory, smooth_trajectory  # noqa: E402
@@ -42,13 +26,12 @@ from visualizer.overlay import draw_bat_trajectory, smooth_trajectory  # noqa: E
 MODEL_PATH    = "Training/best_v7.pt"
 EXAMPLE_VIDEO = "Test_vod/793471920.220478.mp4"
 
-# ── 各 pipeline 階段的 bbox 顏色 (BGR) ───────────────────────────────
-_C_CLEAN    = (  0, 255,   0)   # 綠：最終乾淨軌跡
-_C_STATIC   = (100, 100, 255)   # 粉紅：被靜止叢集移除（站姿/跟隨動作定格）
-_C_NOISE    = (  0, 165, 255)   # 橙：被雜訊段落移除
-_C_OUTLIER  = (255,   0, 255)   # 紫：被速率離群值移除
-_C_CLUSTER  = (100, 100, 255)   # 靜止叢集中心標記顏色（同 _C_STATIC）
-_C_SWING    = (  0, 255, 255)   # 黃：揮棒視窗高亮
+_C_CLEAN    = (  0, 255,   0)
+_C_STATIC   = (100, 100, 255)
+_C_NOISE    = (  0, 165, 255)
+_C_OUTLIER  = (255,   0, 255)
+_C_CLUSTER  = (100, 100, 255)
+_C_SWING    = (  0, 255, 255)
 
 _LEGEND = [
     (_C_CLEAN,   "Bat-top: clean trajectory (final)"),
@@ -57,10 +40,6 @@ _LEGEND = [
     (_C_OUTLIER, "Bat-top: removed (speed outlier)"),
 ]
 
-
-# ─────────────────────────────────────────────────────────────────────
-# 共用工具
-# ─────────────────────────────────────────────────────────────────────
 
 def _read_seed_frames(cap: cv2.VideoCapture, n: int = 10) -> list[np.ndarray]:
     frames: list[np.ndarray] = []
@@ -73,21 +52,12 @@ def _read_seed_frames(cap: cv2.VideoCapture, n: int = 10) -> list[np.ndarray]:
     return frames
 
 
-# ─────────────────────────────────────────────────────────────────────
-# Phase 1：YOLO 偵測 + P25 過濾
-# ─────────────────────────────────────────────────────────────────────
-
 def _infer_all_frames(
     model,
     cap: cv2.VideoCapture,
     crop_roi: tuple[int, int] | None,
     total: int,
 ) -> tuple[dict, dict]:
-    """逐幀 YOLO 推論。消耗並釋放 cap，回傳 (bat_head_dets, bat_body_dets)（各 best-per-frame）。
-
-    Bat（整體棒子）跟 Bat-top 是同一次推論的兩個類別輸出，Bat 用來在
-    Bat-top 缺偵測（動態模糊）時當補洞的備援資料源。
-    """
     bat_head_dets: dict = {}
     bat_body_dets: dict = {}
     frame_index = 0
@@ -122,7 +92,6 @@ def _phase1_collect(
     video_path: str,
     conf_threshold: float,
 ) -> tuple[dict, int, float, int, int]:
-    """回傳 (bat_head_dets, total_frames, fps, width, height)。"""
     cap    = cv2.VideoCapture(video_path)
     fps    = cap.get(cv2.CAP_PROP_FPS) or 30.0
     width  = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
@@ -150,10 +119,6 @@ def _phase1_collect(
     return bat_head_dets, total, fps, width, height
 
 
-# ─────────────────────────────────────────────────────────────────────
-# 繪製工具
-# ─────────────────────────────────────────────────────────────────────
-
 def _draw_bbox_labeled(frame, bbox, color, label) -> None:
     x1, y1, x2, y2 = (int(v) for v in bbox)
     cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
@@ -178,10 +143,6 @@ def _draw_frame_info(frame, frame_index, total, in_swing) -> None:
     cv2.putText(frame, text, (10, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 1)
 
 
-# ─────────────────────────────────────────────────────────────────────
-# 點雲分布圖（PNG）— 對照 test_cloud_tracker.py 的 _build_trajectory_figure
-# ─────────────────────────────────────────────────────────────────────
-
 def _build_trajectory_figure(
     title: str,
     pts: list,
@@ -193,15 +154,6 @@ def _build_trajectory_figure(
     swing_windows: list | None = None,
     swing_pts: list | None = None,
 ) -> None:
-    """三子圖共用繪製核心（XY / X vs Time / Y vs Time）。呼叫後需自行 savefig + close。
-
-    XY 子圖座標軸固定為完整影格尺寸（對齊 IMG_3288_pointcloud.png 的慣例），
-    而非自動縮放至資料點範圍，方便跨影片／跨版本比較同一個實際拍攝畫面。
-
-    swing_pts（若提供）額外用紅色星形疊加標出——不管 pts 本身代表哪個
-    stage 保留的點，都能一眼看出最終判定的揮棒視窗實際落在哪裡，不用
-    跨圖比對 X/Y vs Time 子圖的黃色色塊。
-    """
     static_clusters = static_clusters or []
     swing_windows = swing_windows or []
     swing_pts = swing_pts or []
@@ -269,15 +221,6 @@ def _build_trajectory_figure(
 
 
 def _swing_window_points(result, swing_windows: list) -> list:
-    """從點序列中抽出落在任一揮棒視窗範圍內的點——這才是最終輸出的揮棒段，
-    不是整支影片濾完的全部乾淨軌跡。
-
-    刻意從 result.positions + result.removed_outlier（精確重建出 Stage 5'
-    之前的 flight_pts）取點，不是只用 result.positions——Stage 5' 的 MAD
-    離群值濾除本來就可能誤刪揮棒本身的加速段（揮棒視窗偵測本身也是刻意
-    用 Stage 5' 之前的資料當輸入，理由相同），若只用 result.positions 篩，
-    揮棒視窗內的點會因為被 Stage 5' 砍掉而所剩無幾。
-    """
     if not swing_windows:
         return []
     flight_pts = sorted(
@@ -320,10 +263,6 @@ def _save_pointcloud(
     print(f"[bat-cloud] pointcloud PNG → {out_path}")
 
 
-# ─────────────────────────────────────────────────────────────────────
-# 逐 Stage 診斷輸出（--stages）— 對照 test_cloud_tracker.py 的 _run_stages
-# ─────────────────────────────────────────────────────────────────────
-
 def _run_stages(
     raw: list, result, total: int, fps: float,
     frame_width: int, frame_height: int, base: str,
@@ -350,33 +289,24 @@ def _run_stages(
         plt.close()
         print(f"[stages] → {out_path}")
 
-    # Stage 0: P25 過濾後的原始點（沿用 --stages 呼叫前已完成的 P25 過濾）
     save("s0_p25", raw)
 
-    # Stage 1: 靜止叢集識別（顯示叢集但不移除點）
     save("s1_static_identified", raw, static_clusters=result.static_clusters)
 
-    # Stage 2: 靜止叢集移除
     removed_static_fi = {p.frame_index for p in result.removed_static}
     after_static = [p for p in raw if p.frame_index not in removed_static_fi]
     save("s2_static_removed", after_static, static_clusters=result.static_clusters)
 
-    # Stage 3: 時序雜訊過濾
     removed_noise_fi = {p.frame_index for p in result.removed_noise}
     after_noise = [p for p in after_static if p.frame_index not in removed_noise_fi]
     save("s3_noise_filtered", after_noise, static_clusters=result.static_clusters)
 
-    # Stage 5': 速率離群值移除（最終乾淨軌跡）+ 揮棒視窗
     save("s5_speed_filtered", result.positions,
          static_clusters=result.static_clusters,
          swing_windows=result.swing_windows)
 
     print(f"[stages] all stage PNGs saved to: {Path(base).parent}")
 
-
-# ─────────────────────────────────────────────────────────────────────
-# Phase 2：寫出影片
-# ─────────────────────────────────────────────────────────────────────
 
 def _phase2_render(
     video_path: str,
@@ -388,8 +318,6 @@ def _phase2_render(
     width: int,
     height: int,
 ) -> None:
-    # 累積軌跡線只畫揮棒視窗內的點——這才是最終輸出的揮棒段，不是整支
-    # 影片濾完的全部乾淨軌跡
     swing_pts = _swing_window_points(result, result.swing_windows)
     smoothed = smooth_trajectory(swing_pts, constants.BAT_TRAJECTORY_SMOOTH_WINDOW)
     traj_map = {p.frame_index: p for p in smoothed}
@@ -447,10 +375,6 @@ def _phase2_render(
     writer.release()
 
 
-# ─────────────────────────────────────────────────────────────────────
-# 主流程
-# ─────────────────────────────────────────────────────────────────────
-
 def run_bat_trail_cloud_test(video_path: str, conf_threshold: float, stages: bool = False) -> None:
     print(f"[bat-cloud] Loading model: {MODEL_PATH}")
     model = load_model(MODEL_PATH)
@@ -487,7 +411,6 @@ def run_bat_trail_cloud_test(video_path: str, conf_threshold: float, stages: boo
           f"after_noise={after_noise}  final={len(result.positions)}")
     print("=" * 65 + "\n")
 
-    # --stages 模式：逐 Stage 輸出 PNG，不跑完整分析／不輸出影片
     if stages:
         print("\n[bat-cloud] Stages mode: generating per-stage PNGs…")
         base = str(Path(video_path).with_suffix(""))

@@ -1,11 +1,3 @@
-# tests/unit/test_debug_overlay.py
-# main.py::_DebugOverlay 的輕量單元測試。
-#
-# 這是繪製/視覺化程式碼，沒有「算出來的數字對不對」可驗證，逐像素斷言
-# 很脆弱、改一點繪製細節就會壞掉。這裡只驗證這個 seam 本身是通的：
-# 不同資料組合下 render() 不會 crash，且回傳的 ndarray 形狀正確——不
-# 驗證畫面實際長怎樣。
-
 import numpy as np
 import pytest
 

@@ -7,6 +7,7 @@ ignore=tests
 disable=
     C0114,  # missing-module-docstring（模組層級 docstring 非強制）
     C0115,  # missing-class-docstring（由函數 docstring 替代）
+    C0116,
     R0903,  # too-few-public-methods（dataclass 常見）
     W0611,  # unused-import（骨架階段暫時允許）
 
